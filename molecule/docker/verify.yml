@@ -1,0 +1,55 @@
+---
+# Verify playbook for the docker scenario (what CI runs).
+# No systemd-dependent asserts (docker_test: true skips the restart handler;
+# containers may lack systemd as PID 1), but `monit -t` config syntax check
+# works in-container.
+- name: Verify monit installation (docker)
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Verify | Display role under test
+      ansible.builtin.debug:
+        var: role_under_test
+
+    - name: Verify | Collect package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Verify | Assert monit package present
+      ansible.builtin.assert:
+        that:
+          - "'monit' in ansible_facts.packages"
+        fail_msg: "monit package is not installed"
+        success_msg: "monit package is installed"
+
+    - name: Verify | Stat monit layout paths
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      register: monit_layout
+      loop:
+        - /usr/bin/monit
+        - /etc/monit/conf-enabled/basic.conf
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Verify | Assert monit layout exists
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+        fail_msg: "{{ item.item }} is missing"
+        success_msg: "{{ item.item }} exists"
+      loop: "{{ monit_layout.results }}"
+
+    - name: Verify | Check monit configuration syntax
+      ansible.builtin.command: /usr/bin/monit -t
+      changed_when: false
+
+    - name: Verify | Report monit version
+      ansible.builtin.command: /usr/bin/monit -V
+      changed_when: false
+      register: monit_version_out
+
+    - name: Verify | Show monit version
+      ansible.builtin.debug:
+        msg: "monit reports {{ (monit_version_out.stdout_lines | first) | trim }}"

@@ -1,0 +1,77 @@
+---
+# Verify playbook for the default (libvirt) scenario.
+# monit is a daemon: package + service asserts (systemd platforms), config
+# layout asserts, `monit -t` syntax check and version report — absolute
+# binary path, become: true. Alpine (openrc) skips the systemd service
+# asserts; its daemon was started by the role's install handler.
+- name: Verify monit installation
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Verify | Display role under test
+      ansible.builtin.debug:
+        var: role_under_test
+
+    - name: Verify | Collect package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Verify | Collect service facts (systemd platforms)
+      # service_facts crashes on openrc (alpine) — systemd hosts only
+      ansible.builtin.service_facts:
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Verify | Assert monit package present
+      ansible.builtin.assert:
+        that:
+          - "'monit' in ansible_facts.packages"
+        fail_msg: "monit package is not installed"
+        success_msg: "monit package is installed"
+
+    - name: Verify | Stat monit binary and layout paths
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      register: monit_layout
+      loop:
+        - /usr/bin/monit
+        - /etc/monit/conf-available
+        - /etc/monit/conf-enabled
+        - /etc/monit/conf-enabled/basic.conf
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Verify | Assert monit layout exists
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+        fail_msg: "{{ item.item }} is missing"
+        success_msg: "{{ item.item }} exists"
+      loop: "{{ monit_layout.results }}"
+
+    - name: Verify | Assert monit service enabled (systemd platforms)
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['monit.service'].status == 'enabled'
+        fail_msg: "monit service is not enabled"
+        success_msg: "monit service is enabled"
+      when:
+        - ansible_service_mgr == 'systemd'
+        - ansible_facts.services['monit.service'] is defined
+
+    - name: Verify | Check monit configuration syntax
+      ansible.builtin.command: /usr/bin/monit -t
+      changed_when: false
+
+    - name: Verify | Report monit version
+      ansible.builtin.command: /usr/bin/monit -V
+      changed_when: false
+      register: monit_version_out
+
+    - name: Verify | Show monit version
+      ansible.builtin.debug:
+        msg: "monit reports {{ (monit_version_out.stdout_lines | first) | trim }}"
+
+    # NOTE: run privileged checks with become (already set on this play)
+    # and use absolute binary paths — the vagrant user's PATH may not
+    # include sbin directories.

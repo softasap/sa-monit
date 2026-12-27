@@ -1,22 +1,41 @@
 ---
-- hosts: www
+- name: Provision box with monit monitoring
+  hosts: www
+  gather_facts: false
 
   vars:
-    - root_dir: ..
-
+    - box_option_install_python3: true
+    - box_option_install_git: true
+    - box_option_install_monit: true
 
   pre_tasks:
-    - debug: msg="Pre tasks section"
+    - name: Pre tasks section
+      ansible.builtin.debug:
+        msg: "Pre tasks section"
+
+    - name: ANSIBLE PYTHON | install python 3 fallback if needed
+      ansible.builtin.raw: test -e /usr/bin/python3 || (apt-get -qqy update && apt-get install -qy python3-minimal)
+      become: true
+      changed_when: false
+
+    - name: UNPRIVILEGED USERS | Get acl dependency (ansible unprivileged user operations magic)
+      ansible.builtin.apt:
+        name: acl
+        update_cache: true
+        cache_valid_time: 86400
+      become: true
+
+    - name: Gather facts
+      ansible.builtin.setup:
+      tags: always
 
   roles:
-     - {
-         role: "sa-nginx"
-       }
-     - {
-         role: "sa-monit",
-         monit_presets: ["basic", "basic_nginx", "elasticsearch"]
-       }
-
+    - role: sa_monit
+      # monit_presets: ["basic", "basic_nginx"]
+      # monit_gui_user: admin
+      # monit_gui_password: change-me
 
   tasks:
-    - debug: msg="Tasks section"
+    - name: Tasks section
+      ansible.builtin.debug:
+        msg: "Tasks section"
