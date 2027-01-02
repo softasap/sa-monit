@@ -1,130 +1,122 @@
-  - name: Monit | Check if is installed
-    command: dpkg-query -W monit
-    when: ansible_os_family == "Debian"
-    register: monit_check_deb
-    failed_when: monit_check_deb.rc > 1
-    changed_when: monit_check_deb.rc == 1
-    tags:
-      - monit
+---
+#  sa-monit: pro-active single host monitoring using monit.
+#  Installs monit from the distro repositories (apt / EPEL9 dnf / apk),
+#  seeds the conf-available/conf-enabled layout with preset configs and
+#  restarts the daemon via handler when configuration changes.
 
-  - name: Monit | package dependencies
-    apt:
-      pkg: libssl-dev
-      state: "present"
-    become: yes
-    tags:
-      - monit
+- name: Monit | Check if is installed
+  ansible.builtin.command: test -x /usr/bin/monit
+  ignore_errors: true
+  register: monit_present
+  changed_when: false
+  tags:
+    - monit
 
-  - block:
-    
-       - name: Download openssl-1.0.2-latest.tar.gz
-         get_url:
-           url: https://www.openssl.org/source/openssl-1.0.2p.tar.gz
-           dest: /usr/src/openssl-1.0.2p.tar.gz
-         become: yes 
+- name: Monit | Install (Debian)
+  ansible.builtin.apt:
+    name: monit
+    state: present
+  when:
+    - ansible_os_family == "Debian"
+    - monit_present is failed
+  become: true
+  notify:
+    - Monit | Enable monit
+    - Monit | Restart monit
+  tags:
+    - monit
 
-       - name: Extract openssl-1.0.2-latest.tar.gz         
-         unarchive: 
-            src: /usr/src/openssl-1.0.2p.tar.gz
-            dest: /usr/src/
-            remote_src: yes
-         become: yes             
+- name: Monit | Install EPEL repository (EL 9)
+  ansible.builtin.package:
+    name: epel-release
+    state: present
+  when:
+    - ansible_os_family == "RedHat"
+    - monit_present is failed
+  become: true
+  tags:
+    - monit
 
-       - name: ./config
-         shell: ./config
-         args:
-           chdir: /usr/src/openssl-1.0.2p
-         become: yes
+- name: Monit | Install (EL 9 via EPEL)
+  ansible.builtin.package:
+    name: monit
+    state: present
+  when:
+    - ansible_os_family == "RedHat"
+    - monit_present is failed
+  become: true
+  notify:
+    - Monit | Enable monit
+    - Monit | Restart monit
+  tags:
+    - monit
 
-       - name: make
-         shell: make
-         args:
-           chdir: /usr/src/openssl-1.0.2p
-         become: yes         
+- name: Monit | Install (Alpine)
+  ansible.builtin.package:
+    name: monit
+    state: present
+  when:
+    - ansible_os_family == "Alpine"
+    - monit_present is failed
+  become: true
+  notify:
+    - Monit | Enable monit
+    - Monit | Restart monit
+  tags:
+    - monit
 
-       - name: make install
-         shell: make install
-         args:
-           chdir: /usr/src/openssl-1.0.2p
-         become: yes         
+- name: Monit | Ensure conf dirs do exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /etc/monit/conf-available
+    - /etc/monit/conf-enabled
+  become: true
+  tags:
+    - monit
 
-    when: monit_check_deb.rc == 1 and monit_version != "default"
+- name: Monit | Ensure conf.d dir, if any, is eliminated
+  ansible.builtin.file:
+    path: /etc/monit/conf.d
+    state: absent
+  become: true
+  tags:
+    - monit
 
+- name: Monit | Template custom presets
+  ansible.builtin.template:
+    src: "{{ role_dir }}/templates/presets/{{ item }}.conf.j2"
+    dest: "/etc/monit/conf-available/{{ item }}.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - "basic_mongo"
+    - "basic_nginx"
+    - "basic"
+    - "basic_elasticsearch"
+    - "basic_hashicorp_vault"
+  become: true
+  notify:
+    - Monit | Enable monit
+    - Monit | Restart monit
+  tags:
+    - monit
 
-  - name: Monit | Download
-    get_url:
-        url: "http://us.archive.ubuntu.com/ubuntu/pool/universe/m/monit/monit_{{ monit_version }}_amd64.deb"
-        dest: "/tmp/monit_{{ monit_version }}_amd64.deb"
-#                 https://mmonit.com/monit/dist/binary/5.19.0/monit-5.19.0-linux-x64.tar.gz
-#                 http://us.archive.ubuntu.com/ubuntu/pool/universe/m/monit/monit_5.19.0-1_amd64.deb
-    when: monit_check_deb.rc == 1 and monit_version != "default"
-    tags:
-      - monit
-
-  - name: Monit | Install (from deb)
-    apt: deb="/tmp/monit_{{ monit_version }}_amd64.deb"
-    when: monit_check_deb.rc == 1 and monit_version != "default"
-    become: yes
-    tags:
-      - monit
-
-  - name: Monit | Install (from distribution)
-    apt: pkg="monit" state="present"
-    when: monit_check_deb.rc == 1 and monit_version == "default"
-    become: yes
-    tags:
-      - monit
-
-  - name: Monit | Ensure conf dir do exist
-    file: path="{{ item }}" state="directory" owner="root" group="root"
-    with_items:
-      - /etc/monit/conf-available
-      - /etc/monit/conf-enabled
-    become: yes
-    tags:
-      - monit
-
-  - name: Monit | Ensure conf.d dir if any, is eliminated
-    file: path="/etc/monit/conf.d" state="absent"
-    with_items:
-      - /etc/monit/conf-available
-      - /etc/monit/conf-enabled
-    become: yes
-    tags:
-      - monit
-
-  - name: Monit | template custom presets
-    template:
-        src: "{{ role_dir }}/templates/presets/{{ item }}.conf.j2"
-        dest: "/etc/monit/conf-available/{{ item }}.conf"
-        owner: root
-        group: root
-    become: yes
-    with_items:
-      - "basic_mongo"
-      - "basic_nginx"
-      - "basic"
-      - "basic_elasticsearch"
-      - "basic_hashicorp_vault"      
-    tags:
-      - monit
-
-
-  - name: Monit | Configure preset confs
-    file:
-      src: "/etc/monit/conf-available/{{ item }}.conf"
-      dest: "/etc/monit/conf-enabled/{{ item }}.conf"
-      state: link
-    with_items: "{{ monit_presets | default([]) }}"
-    become: yes
-    tags:
-      - monit
-      - update
-
-  - name: Monit | Restart
-    service: name=monit state=restarted
-    become: yes
-    when: docker_test is not defined
-    tags:
-      - monit
-      - update
+- name: Monit | Configure preset confs
+  ansible.builtin.file:
+    src: "/etc/monit/conf-available/{{ item }}.conf"
+    dest: "/etc/monit/conf-enabled/{{ item }}.conf"
+    state: link
+  loop: "{{ monit_presets | default([]) }}"
+  become: true
+  notify:
+    - Monit | Enable monit
+    - Monit | Restart monit
+  tags:
+    - monit
+    - update

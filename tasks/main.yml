@@ -1,3 +1,4 @@
 ---
 # tasks file for sa-monit
-  - include_tasks: tasks_monit.yml
+- name: Monit | Include monit installation tasks
+  ansible.builtin.include_tasks: tasks_monit.yml
